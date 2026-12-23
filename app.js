@@ -5,6 +5,8 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const KEY='nghechep1';
 let S={les:{},yt:{},start:{},wrong:[],book:8,rate:1,sent:{},voice:''};
 try{S={...S,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){}
+S.src=S.src||{};
+const RATES=[.5,.75,1,1.25];if(!RATES.includes(S.rate))S.rate=RATES.reduce((a,b)=>Math.abs(b-S.rate)<Math.abs(a-S.rate)?b:a);
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 
 /* ---------- kho trên máy (IndexedDB): bộ bài và file mp3 ---------- */
@@ -20,7 +22,14 @@ const tkey=l=>l.name?l.id:`c${l.book}t${l.test}`;
 function validate(d){
   if(!d||!Array.isArray(d.lessons)||!d.lessons.length)throw Error('File này không có bài nghe nào.');
   for(const l of d.lessons)if(!/^[\w-]+$/.test(l.id)||!Array.isArray(l.p)||!Array.isArray(l.a)||![l.book,l.test,l.sec].every(Number.isInteger)||![...l.p,...l.a].every(x=>typeof x==='string'))throw Error('File không đúng mẫu bai-nghe.json.');
-  return d.lessons;
+  sua(d.lessons);return d.lessons;
+}
+function sua(L){ // lỗi in của sách, soát lại theo băng
+  const g=id=>L.find(l=>l.id===id),put=(id,t)=>{const l=g(id);if(l)l.p=l.p.map(p=>p.replace(/ ?\{\?\}/g,t))};
+  put('c8t3s3',' all the equipment');put('c11t2s3',' of the shore');put('c11t4s4','');put('c13t4s3',' your required daily intake');put('c14t4s4',' efficient way');
+  let l=g('c13t4s3');if(l&&l.a[3]==='the worst eye-opener'){l.a[3]='a real eye-opener';l.p=l.p.map(p=>p.replace('are {4}','are the worst. Comparing the labels on supermarket pizzas was {4}'))}
+  l=g('c14t3s2');if(l)l.a[17]=l.a[17].replace('taking over','talking over');
+  l=g('c8t3s4');if(l&&l.a.length===15){l.a.splice(11,1);l.p[0]=l.p[0].replace(/ \{11\} of the task,[\s\S]*?physical it's not\./,". It's not.").replace('than the actual difficulty of','than the {11} of').replace('physical Tapescripts ','physical ').replace('of all ...being','of all being').replace(/\{(13|14|15)\}/g,(_,n)=>`{${n-1}}`)}
 }
 async function importFile(f){
   let d;try{d=JSON.parse(await f.text())}catch(e){throw Error('Không đọc được file. Hãy chọn đúng file bai-nghe.json.')}
@@ -29,12 +38,17 @@ async function importFile(f){
 
 /* ---------- so chữ ---------- */
 const norm=w=>w.toLowerCase().replace(/[’‘`]/g,"'").replace(/é/g,'e').replace(/(\d),(?=\d)/g,'$1').replace(/[^a-z0-9'.%£$]/g,'').replace(/^['.]+|['.]+$/g,'');
-const words=s=>s.replace(/[’‘`]/g,"'").split(/[\s\-–—/…]+|\.{2,}/).map(w=>({raw:w,n:norm(w)})).filter(w=>w.n);
+const NUM='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
+const canon=w=>{const k=NUM.indexOf(w);if(k>=0)return String(k);
+  return w.replace(/^practis/,'practic').replace(/jeweller/,'jewel').replace(/^programme/,'program').replace(/artefact/,'artifact').replace(/ys(e|ed|es|ing)$/,'yz$1').replace(/is(e|ed|es|ing|ation|ations)$/,'iz$1').replace(/^(.{2,})our/,'$1or').replace(/([tb])re(s?)$/,'$1er$2').replace(/ence$/,'ense').replace(/ll(ed|ing|er|or)$/,'l$1')};
+const words=s=>s.replace(/[’‘`]/g,"'").split(/[\s\-–—/…]+|\.{2,}/).map(w=>{const n=norm(w);return{raw:w,n,c:canon(n)}}).filter(w=>w.n);
 function diff(typed,ans){ // so theo dãy con chung dài nhất: ok | miss (thiếu) | extra (thừa)
-  const a=words(ans),b=words(typed),n=a.length,m=b.length,T=Array.from({length:n+1},()=>Array(m+1).fill(0));
-  for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)T[i][j]=a[i].n===b[j].n?T[i+1][j+1]+1:Math.max(T[i+1][j],T[i][j+1]);
+  const a=words(ans),b=words(typed),J=x=>x.map(w=>w.c).join('');
+  if(b.length&&J(a)===J(b))return{out:a.map(w=>({k:'ok',w:w.raw})),right:a.length,total:a.length,ok:true};
+  const n=a.length,m=b.length,T=Array.from({length:n+1},()=>Array(m+1).fill(0));
+  for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)T[i][j]=a[i].c===b[j].c?T[i+1][j+1]+1:Math.max(T[i+1][j],T[i][j+1]);
   const out=[];let i=0,j=0;
-  while(i<n||j<m){if(i<n&&j<m&&a[i].n===b[j].n){out.push({k:'ok',w:a[i].raw});i++;j++}else if(j<m&&(i>=n||T[i][j+1]>=T[i+1][j]))out.push({k:'extra',w:b[j++].raw});else out.push({k:'miss',w:a[i++].raw})}
+  while(i<n||j<m){if(i<n&&j<m&&a[i].c===b[j].c){out.push({k:'ok',w:a[i].raw});i++;j++}else if(j<m&&(i>=n||T[i][j+1]>=T[i+1][j]))out.push({k:'extra',w:b[j++].raw});else out.push({k:'miss',w:a[i++].raw})}
   return{out,right:out.filter(o=>o.k==='ok').length,total:n,ok:out.every(o=>o.k==='ok')};
 }
 const showDiff=(d,reveal)=>d.out.map(o=>o.k==='ok'?`<span class="w g">${esc(o.w)}</span>`:o.k==='extra'?`<span class="w r">${esc(o.w)}</span>`:reveal?`<span class="w">${esc(o.w)}</span>`:`<span class="w h">${esc(o.w.replace(/[a-z0-9]/gi,'_'))}</span>`).join('');
@@ -100,13 +114,42 @@ function filePlayer(blob){
 const ytId=u=>{const m=String(u).trim().match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})(?![\w-])/);return m?m[1]:null};
 let ytReady;
 const ytApi=()=>ytReady||(ytReady=new Promise((ok,no)=>{if(window.YT&&YT.Player)return ok();window.onYouTubeIframeAPIReady=ok;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>{ytReady=null;no(Error('Không tải được YouTube.'))};document.head.append(s)}));
-function ytPlayer(id,start){
-  const box=$('#yt');box.hidden=false;box.innerHTML='<div></div>';let y=null,ready=false,dead=false,want=false;
-  ytApi().then(()=>{if(dead)return;y=new YT.Player(box.firstChild,{host:'https://www.youtube-nocookie.com',videoId:id,playerVars:{start:Math.floor(start||0),playsinline:1,rel:0},events:{onReady(){ready=true;y.setPlaybackRate(S.rate);if(want)y.playVideo()},
-    onError(){toast('Video này không cho phát trên web khác. Hãy thử link khác.')}}})}).catch(e=>toast(e.message));
+function ytPlayer(id,start,bad){
+  const box=$('#yt');box.hidden=false;box.innerHTML='<div></div>';let y=null,ready=false,dead=false,want=false,pos=start||0,moved=false,rt=S.rate;
+  const err=m=>{if(dead)return;if(bad)bad(m);else toast(m)};
+  ytApi().then(()=>{if(dead)return;y=new YT.Player(box.firstChild,{host:'https://www.youtube-nocookie.com',videoId:id,playerVars:{start:Math.floor(start||0),playsinline:1,rel:0},events:{onReady(){if(dead)return;ready=true;y.setPlaybackRate(rt);if(moved||want)y.seekTo(pos,true);want?y.playVideo():moved&&y.pauseVideo()},
+    onError(){err('Video này không phát được trên web. Hãy thử link khác.')}}})}).catch(e=>err(e.message));
   const c=(f,d)=>ready?f():d;
-  return{kind:'yt',play(){want=true;c(()=>y.playVideo())},pause(){want=false;c(()=>y.pauseVideo())},stop(){dead=true;c(()=>y.destroy());box.innerHTML='';box.hidden=true},get playing(){return c(()=>[1,3].includes(y.getPlayerState()),false)},
-    seek(d){c(()=>y.seekTo(Math.max(0,y.getCurrentTime()+d),true))},to(t){c(()=>y.seekTo(t,true))},get time(){return c(()=>y.getCurrentTime()||0,0)},get dur(){return c(()=>y.getDuration()||0,0)},rate(r){c(()=>y.setPlaybackRate(r))}};
+  return{kind:'yt',play(){want=true;c(()=>y.playVideo())},pause(){want=false;c(()=>y.pauseVideo())},stop(){dead=true;try{y&&y.destroy()}catch(e){}box.innerHTML='';box.hidden=true},get playing(){return c(()=>[1,3].includes(y.getPlayerState()),false)},
+    seek(d){c(()=>y.seekTo(Math.max(0,y.getCurrentTime()+d),true))},to(t){pos=t;moved=true;c(()=>y.seekTo(t,true))},get time(){return c(()=>y.getCurrentTime()||0,pos)},get dur(){return c(()=>y.getDuration()||0,0)},rate(r){rt=r;c(()=>y.setPlaybackRate(r))}};
+}
+/* Mốc giờ: TG[id]=[video, 'đầu:các khoảng cách'] theo từng từ của bài */
+function times(l){
+  const g=typeof TG!=='undefined'&&TG[l.id];if(!g)return null;if(l._t)return l._t;
+  const m=g[1].match(/^(\d+):(.*)$/),T=[+m[1]];for(const x of m[2].match(/z\d{4}|[0-9a-y]/g)||[])T.push(T[T.length-1]+(x[0]==='z'?+x.slice(1):parseInt(x,36)));
+  const S1=[];let k=0;
+  l.p.forEach((p,pi)=>split(p).s.forEach((s,si)=>{const n=words(fill(l,s)).length;S1.push({id:pi+'-'+si,w:k,n});k+=n}));
+  if(k!==T.length)return null; // bộ dữ liệu khác bản đã căn giờ
+  const at=(w,n)=>{const a=T[w]/10,z=T[w+n-1]/10,nx=w+n<T.length?T[w+n]/10:1e9;return[Math.max(0,a-.15),Math.max(z+.25,Math.min(z+.8,nx-.02))]};
+  return l._t={v:g[0],s:S1.filter(x=>x.n).map(x=>{const[a,b]=at(x.w,x.n);return{id:x.id,a,b}}),at,end:T[T.length-1]/10+1.2};
+}
+function tapePlayer(l,t){ // YouTube nhưng chỉ trong phạm vi Section này, đi theo câu
+  const A=Math.max(0,t.s[0].a-.4),y=ytPlayer(t.v,A,()=>P&&P.bad&&P.bad());let past=false,last='';
+  const idx=()=>{const x=y.time+.05;let i=0;while(i<t.s.length-1&&t.s[i+1].a<=x)i++;return i};
+  const go=i=>{past=false;y.to(t.s[Math.max(0,Math.min(t.s.length-1,i))].a);y.play()};
+  return{kind:'tape',play(){if(y.time>=t.end-.3)y.to(A);past=false;y.play()},pause(){y.pause()},stop(){y.stop();$$('.s.now').forEach(e=>e.classList.remove('now'))},get playing(){return y.playing},
+    seek(d){const i=idx();go(d>0?i+1:y.time-t.s[i].a<1.2?i-1:i)},to(x){past=false;y.to(A+x)},jump(id){go(t.s.findIndex(s=>s.id===id))},
+    get time(){return Math.max(0,Math.min(y.time||A,t.end)-A)},get dur(){return t.end-A},rate(r){y.rate(r)},
+    tick(){const now=y.playing&&y.time>=A?t.s[idx()].id:'';if(now!==last){last=now;$$('.s.now').forEach(e=>e.classList.remove('now'));if(now)$(`.s[data-s="${now}"]`)?.classList.add('now')}
+      if(y.playing&&y.time>t.end&&!past){past=true;y.pause()}}};
+}
+let clipTimer=null,clipY=null;
+function clipStop(){clearInterval(clipTimer);clipY&&clipY.stop();clipY=null}
+function clip(v,a,b,{rate=S.rate,fail}={}){ // phát đúng một câu trong video
+  clearInterval(clipTimer);
+  if(!clipY||clipY.v!==v){clipStop();clipY=ytPlayer(v,a,()=>{clipStop();fail&&fail()});clipY.v=v}
+  const y=clipY;let began=false;y.rate(rate);y.to(a);y.play();
+  clipTimer=setInterval(()=>{if(y!==clipY)return clearInterval(clipTimer);const x=y.time;if(!began){if(y.playing&&x>=a-.3&&x<b)began=true;return}if(x>=b){clearInterval(clipTimer);y.pause()}},40);
 }
 const mmss=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
 let tt;const toast=m=>{let e=$('#toast');if(!e){e=document.createElement('div');e.id='toast';e.setAttribute('role','status');e.style.cssText='position:fixed;left:50%;translate:-50% 0;bottom:90px;background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:10px;z-index:9;max-width:90vw';document.body.append(e)}e.textContent=m;e.hidden=false;clearTimeout(tt);tt=setTimeout(()=>e.hidden=true,4000)};
@@ -140,14 +183,19 @@ function lesson(id,mode){
   mode?sentences(l):gaps(l);
 }
 function playerBar(){return`<div id="player"><div class="in"><div id="yt" hidden></div><button class="main" id="pp">▶ Nghe</button><button id="bk" title="Phím Ctrl">↺ Nghe lại</button><button id="fw" aria-label="Tới">↻</button><input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Vị trí"><span class="time" id="tm"></span>
-  <select id="rt" aria-label="Tốc độ">${[.6,.75,.9,1,1.15,1.25].map(r=>`<option value="${r}" ${r===S.rate?'selected':''}>${r}×</option>`).join('')}</select><button id="ab" title="Bấm lần 1 đặt đầu đoạn, lần 2 đặt cuối đoạn, lần 3 tắt">Lặp đoạn</button></div></div>`}
-async function setSource(l){
+  <select id="rt" aria-label="Tốc độ">${RATES.map(r=>`<option value="${r}" ${r===S.rate?'selected':''}>${r}×</option>`).join('')}</select><button id="ab" title="Bấm lần 1 đặt đầu đoạn, lần 2 đặt cuối đoạn, lần 3 tắt">Lặp đoạn</button></div></div>`}
+async function setSource(l,noTape){
   P&&P.stop();P=null;ab=null;const tk=tkey(l);let b=null;try{b=await dbGet('mp3_'+l.id)}catch(e){}
   if(cur!==l||!$('#player'))return;
-  const y=S.yt[tk];P=b?filePlayer(b):y?ytPlayer(y,S.start[l.id]):ttsPlayer(l);
-  if(b&&S.start[l.id])P.to(S.start[l.id]);
-  $('#srcname').textContent=b?'file trên máy':y?'YouTube':'giọng máy đọc';$('#delsrc').hidden=!b&&!y;$('#mark').hidden=!b&&!y;
-  $('#ab').hidden=P.kind==='tts';$('#bk').textContent=P.kind==='tts'?'↺ Nghe lại câu':'↺ 5 giây';$('#fw').textContent=P.kind==='tts'?'Câu sau ↻':'5 giây ↻';abLabel();
+  const t=times(l),tts=S.src[tk]==='tts',y=S.yt[tk];
+  if(tts)P=ttsPlayer(l);else if(b)P=filePlayer(b);else if(y)P=ytPlayer(y,S.start[l.id]);
+  else if(t&&!noTape){const p=P=tapePlayer(l,t);p.bad=()=>{if(P===p){toast('Không mở được băng trên YouTube, web tạm dùng giọng máy.');setSource(l,true)}}}
+  else P=ttsPlayer(l);
+  if(b&&!tts&&S.start[l.id])P.to(S.start[l.id]);
+  const k=P.kind,sen=k==='tts'||k==='tape';
+  $('#srcname').textContent={tts:'giọng máy đọc',file:'file mp3 của bạn',yt:'link YouTube của bạn',tape:'băng thật (YouTube)'}[k];
+  $('#tape').hidden=!t||k==='tape';$('#delsrc').hidden=k==='tts';$('#mark').hidden=k!=='yt'&&k!=='file';
+  $('#ab').hidden=k==='tts';$('#bk').textContent=sen?'↺ Nghe lại câu':'↺ 5 giây';$('#fw').textContent=sen?'Câu sau ↻':'5 giây ↻';abLabel();
 }
 const abLabel=()=>{const b=$('#ab');if(b)b.textContent=!ab?'Lặp đoạn':ab.b==null?`Từ ${mmss(ab.a)}, bấm để chốt`:`Đang lặp ${mmss(ab.a)}–${mmss(ab.b)} ✕`};
 const toggle=()=>P&&(P.playing?P.pause():P.play());
@@ -158,18 +206,20 @@ function wirePlayer(l){
   $('#ab').onclick=()=>{if(!P)return;if(!ab)ab={a:P.time,b:null};else if(ab.b==null){if(P.time>ab.a+.5)ab.b=P.time;else ab=null}else ab=null;abLabel()};
   clearInterval(timer);timer=setInterval(()=>{if(!P||!$('#pp'))return;$('#pp').textContent=P.playing?'❚❚ Dừng':'▶ Nghe';
     if(!drag){$('#seek').max=P.dur||1;$('#seek').value=P.time}$('#tm').textContent=P.kind==='tts'?`Câu ${P.time+1}/${P.dur+1}`:`${mmss(P.time)} / ${mmss(P.dur)}`;
-    if(ab&&ab.b!=null&&P.playing&&P.time>=ab.b)P.to(ab.a)},150);
+    P.tick&&P.tick();if(ab&&ab.b!=null&&P.playing&&P.time>=ab.b)P.to(ab.a)},150);
   const q=l.name?'':`https://www.youtube.com/results?search_query=${encodeURIComponent(`cambridge ielts ${l.book} listening test ${l.test}`)}`;
   if(q)$('#find').href=q;else $('#find').hidden=true;
-  $('#ytset').onsubmit=e=>{e.preventDefault();const v=ytId($('#yturl').value);if(!v)return toast('Link YouTube chưa đúng.');dbDel('mp3_'+l.id).catch(()=>{}).then(()=>{S.yt[tkey(l)]=v;delete S.start[l.id];save();setSource(l)})};
-  $('#mp3').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await dbSet('mp3_'+l.id,f);delete S.start[l.id];save();setSource(l)}catch(x){toast('Không lưu được file âm thanh (có thể hết chỗ).')}};
-  $('#delsrc').onclick=async()=>{await dbDel('mp3_'+l.id).catch(()=>{});delete S.yt[tkey(l)];delete S.start[l.id];save();setSource(l)};
+  $('#ytset').onsubmit=e=>{e.preventDefault();const v=ytId($('#yturl').value);if(!v)return toast('Link YouTube chưa đúng.');dbDel('mp3_'+l.id).catch(()=>{}).then(()=>{S.yt[tkey(l)]=v;delete S.src[tkey(l)];delete S.start[l.id];save();setSource(l)})};
+  $('#mp3').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await dbSet('mp3_'+l.id,f);delete S.src[tkey(l)];delete S.start[l.id];save();setSource(l)}catch(x){toast('Không lưu được file âm thanh (có thể hết chỗ).')}};
+  $('#delsrc').onclick=()=>{S.src[tkey(l)]='tts';save();setSource(l)};
+  $('#tape').onclick=async()=>{await dbDel('mp3_'+l.id).catch(()=>{});delete S.src[tkey(l)];delete S.yt[tkey(l)];delete S.start[l.id];save();setSource(l)};
   $('#mark').onclick=()=>{if(!P)return;S.start[l.id]=Math.max(0,Math.floor(P.time));save();toast(`Lần sau bài này mở từ ${mmss(S.start[l.id])}.`)};
   wireVoice();setSource(l);
 }
 const sourceBox=()=>`<details class="src"><summary>Nguồn nghe: <span id="srcname">…</span>. Bấm để đổi</summary>
-  <form class="btns" id="ytset"><input type="url" id="yturl" placeholder="Dán link YouTube của cả test" aria-label="Link YouTube"><button>Dùng link này</button><a id="find" target="_blank" rel="noopener">Tìm trên YouTube</a></form>
-  <div class="btns"><label class="b">Chọn file mp3<input type="file" id="mp3" accept="audio/*" hidden></label><button id="mark" hidden>Section này bắt đầu từ đây</button><button id="delsrc" hidden>Quay về giọng máy</button></div>
+  <div class="btns"><button class="main" id="tape" hidden>Dùng băng có sẵn</button><button id="delsrc" hidden>Dùng giọng máy</button></div>
+  <form class="btns" id="ytset"><input type="url" id="yturl" placeholder="Muốn dùng video khác thì dán link vào đây" aria-label="Link YouTube"><button>Dùng link này</button><a id="find" target="_blank" rel="noopener">Tìm trên YouTube</a></form>
+  <div class="btns"><label class="b">Chọn file mp3<input type="file" id="mp3" accept="audio/*" hidden></label><button id="mark" hidden>Section này bắt đầu từ đây</button></div>
   ${voiceBox()}<p class="mut" style="margin-top:8px">Link YouTube dùng chung cho cả test. File mp3 chỉ lưu trên trình duyệt này.</p></details>`;
 
 function gaps(l){
@@ -190,7 +240,7 @@ function gaps(l){
     i.oninput=()=>{r.v[n]=i.value;if(n in r.c){delete r.c[n];paint(n)}save()};
     i.onkeydown=e=>{if(e.key!=='Enter'||e.isComposing)return;e.preventDefault();if(!i.value.trim())return;if(check(n)){const nx=[...Array(N)].map((_,k)=>(n+k)%N+1).find(k=>r.c[k]!==1);if(nx){const keep=$('#fb').innerHTML;inp(nx).focus();$('#fb').innerHTML=keep}}};
     paint(n)});
-  $('.text').onclick=e=>{const s=e.target.closest('.s');if(s&&!e.target.closest('.gap')&&P&&P.kind==='tts')P.jump(s.dataset.s)};
+  $('.text').onclick=e=>{const s=e.target.closest('.s');if(s&&!e.target.closest('.gap')&&P&&P.jump)P.jump(s.dataset.s)};
   $('#hint').onclick=()=>{const i=inp(foc),d=diff(i.value,l.a[foc-1]);if(d.ok)return check(foc);
     // giữ các từ đúng ở đầu, thêm từ đúng kế tiếp
     const A=l.a[foc-1].split(/\s+/),B=i.value.trim().split(/\s+/);let k=0;while(k<A.length&&B[k]&&norm(A[k])===norm(B[k]))k++;
@@ -212,36 +262,44 @@ function chunks(t){ // câu dài hơn 24 từ thì cắt ở dấu phẩy, khôn
   return best?[...chunks(t.slice(0,best).trim()),...chunks(t.slice(best).trim())]:[t];
 }
 function sentences(l){
-  const L=[],names=[];l.p.forEach(p=>{const q=split(p);let w=names.indexOf(q.who);if(w<0)w=names.push(q.who)-1;q.s.forEach(s=>{if(s.includes('{?}'))return;chunks(fill(l,s).trim()).forEach(t=>{if(words(t).length>2)L.push({t,who:w,name:q.who})})})});
+  const L=[],names=[],t=times(l);let k=0;
+  l.p.forEach(p=>{const q=split(p);let w=names.indexOf(q.who);if(w<0)w=names.push(q.who)-1;q.s.forEach(s=>chunks(fill(l,s).trim()).forEach(x=>{const n=words(x).length;if(n>2)L.push({t:x,who:w,name:q.who,at:t&&t.at(k,n)});k+=n}))});
   P&&P.stop();P=null;clearInterval(timer);
-  let st=S.sent[l.id]||(S.sent[l.id]={i:0,r:{}}),i=Math.min(st.i,L.length-1);
+  if(!L.length){$('#view').innerHTML='<div class="in one">Bài này không có câu nào để chép.</div>';return}
+  $('#view').innerHTML=`<div class="in one"><div id="yt" hidden></div><div id="cau"></div><details class="src"><summary>Nguồn nghe: <span id="srcname"></span>. Bấm để đổi</summary>${t?'<div class="btns" style="margin-top:10px"><button id="swap"></button></div>':''}${voiceBox()}</details></div>`;
+  let st=S.sent[l.id]||(S.sent[l.id]={i:0,r:{}}),i=Math.min(st.i,L.length-1),dead=false;
+  const tape=()=>t&&!dead&&S.src[tkey(l)]!=='tts',nm=()=>{$('#srcname').textContent=tape()?'băng thật (YouTube)':'giọng máy đọc';if($('#swap'))$('#swap').textContent=tape()?'Dùng giọng máy':'Dùng băng thật'};
+  const sp=r=>{const x=L[i];if(tape()){hush();clip(t.v,x.at[0],x.at[1],{rate:r||S.rate,fail(){dead=true;nm();toast('Không mở được băng trên YouTube, web tạm dùng giọng máy.')}})}else{clipStop();say(x.t,{rate:r||S.rate,who:x.who})}};
+  const quiet=()=>{hush();clearInterval(clipTimer);clipY&&clipY.pause()};
+  P={kind:'one',play:()=>sp(),pause:quiet,stop(){hush();clipStop()},get playing(){return clipY?clipY.playing:!!window.speechSynthesis&&speechSynthesis.speaking},seek:()=>sp()};
+  if($('#swap'))$('#swap').onclick=()=>{quiet();if(tape())S.src[tkey(l)]='tts';else{dead=false;delete S.src[tkey(l)]}save();nm();sp()};
   const draw=()=>{const x=L[i];st.i=i;save();
-    $('#view').innerHTML=`<div class="in one"><p class="mut">Câu ${i+1}/${L.length}${x.name?', '+esc(x.name)+' nói':''}. Đã chép đúng hết: ${Object.values(st.r).filter(v=>v===1).length} câu. Phần này dùng giọng máy đọc.</p>
+    $('#cau').innerHTML=`<p class="mut">Câu ${i+1}/${L.length}${x.name?', '+esc(x.name)+' nói':''}. Đã chép đúng hết: ${Object.values(st.r).filter(v=>v===1).length} câu.</p>
     <div class="btns" style="margin-top:12px"><button class="main big" id="sp">▶ Nghe câu này</button><button class="big" id="sl">Nghe chậm</button></div>
     <textarea id="ta" lang="en" spellcheck="false" autocapitalize="off" placeholder="Nghe rồi gõ lại cả câu" aria-label="Câu bạn chép"></textarea>
     <div class="btns"><button class="main" id="ck">Kiểm tra</button><button id="sh">Xem đáp án</button><span style="flex:1"></span><button id="pv" ${i?'':'disabled'}>← Câu trước</button><button id="nx" ${i<L.length-1?'':'disabled'}>Câu sau →</button></div>
-    <div class="res" id="res" lang="en" aria-live="polite"></div><p class="mut keys"><kbd>Enter</kbd> kiểm tra, đúng rồi thì sang câu sau · <kbd>Ctrl</kbd> nghe lại</p>${voiceBox()}</div>`;wireVoice();
-    const ta=$('#ta');let ok=false;const sp=r=>say(x.t,{rate:r||S.rate,who:x.who});
-    P={kind:'one',play:()=>sp(),pause:hush,stop:hush,get playing(){return!!window.speechSynthesis&&speechSynthesis.speaking},seek:()=>sp()};
-    $('#sp').onclick=()=>{sp();ta.focus()};$('#sl').onclick=()=>{sp(.65);ta.focus()};
+    <div class="res" id="res" lang="en" aria-live="polite"></div><p class="mut keys"><kbd>Enter</kbd> kiểm tra, đúng rồi thì sang câu sau · <kbd>Ctrl</kbd> nghe lại</p>`;
+    const ta=$('#ta');let ok=false;
+    $('#sp').onclick=()=>{sp();ta.focus()};$('#sl').onclick=()=>{sp(tape()?.75:.65);ta.focus()};
     const ck=()=>{if(!ta.value.trim())return;const d=diff(ta.value,x.t);ok=d.ok;if(ok)st.r[i]=1;else if(!st.r[i])st.r[i]=d.right/d.total*.99;save();$('#res').innerHTML=showDiff(d,false)+`<br><small>${ok?'Đúng hết. Enter để sang câu sau.':`Đúng ${d.right}/${d.total} từ. Gạch ngang là từ thừa hoặc sai, gạch dưới là từ còn thiếu.`}</small>`};
-    const mv=d=>{if(i+d<0||i+d>=L.length)return;P.stop();i+=d;draw();$('#sp').click()};
+    const mv=d=>{if(i+d<0||i+d>=L.length)return;quiet();i+=d;draw();$('#sp').click()};
     ta.oninput=()=>ok=false;ta.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();ok?mv(1):ck()}};
     $('#ck').onclick=ck;$('#sh').onclick=()=>{$('#res').innerHTML=showDiff(diff(ta.value,x.t),true)};$('#pv').onclick=()=>mv(-1);$('#nx').onclick=()=>mv(1);ta.focus({preventScroll:true})};
-  L.length?draw():$('#view').innerHTML='<div class="in one">Bài này không có câu nào để chép.</div>';
+  nm();wireVoice();draw();
 }
 
 /* ---------- chỗ sai ---------- */
 const badge=()=>$('#nw').textContent=S.wrong.length?`(${S.wrong.length})`:'';
 const ctx=(l,n)=>{for(const p of l.p)for(const s of split(p).s)if(s.includes(`{${n}}`))return s;return`{${n}}`};
+const ctxId=(l,n)=>{for(let p=0;p<l.p.length;p++){const s=split(l.p[p]).s,k=s.findIndex(x=>x.includes(`{${n}}`));if(k>=0)return p+'-'+k}};
 function wrong(){
   const W=S.wrong.filter(w=>find(w.id)&&find(w.id).a[w.n-1]);
-  app.innerHTML=`<div class="in sect"><h2>Chỗ sai (${W.length})</h2><p class="mut">Nghe lại cả câu rồi gõ cụm còn thiếu. Gõ đúng thì cụm đó tự ra khỏi danh sách.</p>${W.slice(0,40).map(w=>{const l=find(w.id),s=ctx(l,w.n);return`<div class="wr" data-id="${w.id}" data-n="${w.n}"><button class="play" aria-label="Nghe câu này">▶</button><div><span lang="en">${esc(s.replace(/\{(\d+)\}/g,(m,k)=>+k===w.n?m:l.a[k-1]).replace(/\s*\{\?\}/g,'')).replace(/\{\d+\}/,'<b>______</b>')}</span><br><small>${esc(title(l))}, ô ${w.n}</small><input type="text" lang="en" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Cụm còn thiếu"><div class="out"></div></div><button class="see">Đáp án</button></div>`}).join('')||'<p style="margin-top:20px">Chưa có chỗ sai nào. Chấm một bài xong, các ô sai sẽ nằm ở đây.</p>'}</div>`;
-  $$('.wr').forEach(e=>{const l=find(e.dataset.id),n=+e.dataset.n,i=$('input',e),play=()=>say(fill(l,ctx(l,n)));
-    $('.play',e).onclick=()=>{play();i.focus()};$('.see',e).onclick=()=>$('.out',e).innerHTML=`<span class="w g" lang="en">${esc(l.a[n-1])}</span>`;
+  app.innerHTML=`<div class="in sect"><h2>Chỗ sai (${W.length})</h2><p class="mut">Nghe lại cả câu rồi gõ cụm còn thiếu. Gõ đúng thì cụm đó tự ra khỏi danh sách.</p><div id="yt" hidden style="margin:12px 0"></div>${W.slice(0,40).map(w=>{const l=find(w.id),s=ctx(l,w.n);return`<div class="wr" data-id="${w.id}" data-n="${w.n}"><button class="play" aria-label="Nghe câu này">▶</button><div><span lang="en">${esc(s.replace(/\{(\d+)\}/g,(m,k)=>+k===w.n?m:l.a[k-1]).replace(/\s*\{\?\}/g,'')).replace(/\{\d+\}/,'<b>______</b>')}</span><br><small>${esc(title(l))}, ô ${w.n}</small><input type="text" lang="en" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Cụm còn thiếu"><div class="out"></div></div><button class="see">Đáp án</button></div>`}).join('')||'<p style="margin-top:20px">Chưa có chỗ sai nào. Chấm một bài xong, các ô sai sẽ nằm ở đây.</p>'}</div>`;
+  $$('.wr').forEach(e=>{const l=find(e.dataset.id),n=+e.dataset.n,i=$('input',e),tts=()=>say(fill(l,ctx(l,n))),play=()=>{const t=times(l),id=ctxId(l,n),x=t&&S.src[tkey(l)]!=='tts'&&t.s.find(q=>q.id===id);if(x){hush();clip(t.v,x.a,x.b,{fail:tts})}else{clipStop();tts()}};
+    $('.play',e).onclick=()=>{i.onfocus();play();i.focus()};$('.see',e).onclick=()=>$('.out',e).innerHTML=`<span class="w g" lang="en">${esc(l.a[n-1])}</span>`;
     i.onkeydown=k=>{if(k.key==='Control')return;if(k.key!=='Enter'||k.isComposing||!i.value.trim())return;const d=diff(i.value,l.a[n-1]);$('.out',e).innerHTML=showDiff(d,false);
       if(d.ok){S.wrong=S.wrong.filter(w=>!(w.id===l.id&&w.n===n));save();badge();const nx=e.nextElementSibling;setTimeout(()=>{e.remove();if(nx)$('input',nx).focus();if(!$('.wr'))wrong()},700)}};
-    i.onfocus=()=>P={kind:'one',play,seek:play,pause:hush,stop:hush,get playing(){return!!window.speechSynthesis&&speechSynthesis.speaking}}});
+    i.onfocus=()=>P={kind:'one',play,seek:play,pause(){hush();clearInterval(clipTimer);clipY&&clipY.pause()},stop(){hush();clipStop()},get playing(){return clipY?clipY.playing:!!window.speechSynthesis&&speechSynthesis.speaking}}});
 }
 
 /* ---------- dữ liệu ---------- */
@@ -259,7 +317,7 @@ function data(){
 
 /* ---------- điều hướng, phím tắt ---------- */
 function route(){
-  P&&P.stop();P=null;cur=null;ab=null;clearInterval(timer);const h=location.hash.slice(1)||'home',m=h.match(/^l-([\w]+)(-cau)?$/);
+  P&&P.stop();P=null;clipStop();hush();cur=null;ab=null;clearInterval(timer);const h=location.hash.slice(1)||'home',m=h.match(/^l-([\w]+)(-cau)?$/);
   $$('nav a').forEach(a=>a.getAttribute('href')==='#'+(m?'home':h)?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   m?lesson(m[1],m[2]):h==='wrong'?wrong():h==='data'?data():home();scrollTo(0,0);
 }
