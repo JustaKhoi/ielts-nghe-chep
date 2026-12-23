@@ -3,7 +3,7 @@
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)],app=$('#app');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KEY='nghechep1';
-let S={les:{},yt:{},start:{},wrong:[],book:8,rate:1,sent:{}};
+let S={les:{},yt:{},start:{},wrong:[],book:8,rate:1,sent:{},voice:''};
 try{S={...S,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 
@@ -55,22 +55,40 @@ const fill=(l,s)=>s.replace(/\{(\d+)\}/g,(_,n)=>l.a[n-1]).replace(/\s*\{\?\}/g,'
 
 /* ---------- máy phát: YouTube, mp3, giọng máy ---------- */
 let P=null; // {kind,play,pause,playing,seek(d),to(t),time,dur,rate(r),stop}
-let voices=[];const loadV=()=>{voices=window.speechSynthesis?speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang)):[]};
+let voices=[],localOnly=false;
+const loadV=()=>{voices=window.speechSynthesis?speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang)):[];$$('.vsel').forEach(fillVoices)};
 if(window.speechSynthesis){loadV();speechSynthesis.addEventListener('voiceschanged',loadV)}
-const voice=i=>{const g=voices.filter(v=>/en[-_]GB/i.test(v.lang)),v=g.length?g:voices;return v.length?v[i%v.length]:null};
+const voice=i=>{const one=S.voice&&!localOnly&&voices.find(v=>v.name===S.voice);if(one)return one;
+  let p=voices;if(localOnly||S.voice==='local'){const m=p.filter(v=>v.localService);if(m.length)p=m}
+  const g=p.filter(v=>/en[-_]GB/i.test(v.lang)),v=g.length?g:p;return v.length?v[i%v.length]:null};
+const NOSOUND='Trình duyệt này không phát được giọng máy. Hãy thử Chrome hoặc Edge, hoặc chọn YouTube.';
+// Giọng online của Edge đôi khi kẹt: quá 4 giây chưa bắt đầu đọc thì đổi sang giọng có sẵn trong máy.
 function say(t,{rate=S.rate,who=0,end}={}){
-  if(!window.speechSynthesis){end&&end();return}
-  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-GB';const v=voice(who);if(v)u.voice=v;
-  u.rate=rate;u.pitch=who%2?1.15:1;let done=0,began=0;u.onstart=()=>began=1;
-  u.onend=u.onerror=e=>{if(done)return;done=1;const cut=/interrupted|canceled/.test(e.error||'');if(!began&&!cut){toast('Trình duyệt này không phát được giọng máy. Hãy mở web bằng Chrome hoặc Edge, hoặc chọn YouTube.');P&&P.kind==='tts'&&P.pause();return}end&&end()};say.u=u;speechSynthesis.speak(u);
+  if(!window.speechSynthesis){toast(NOSOUND);P&&P.kind==='tts'&&P.pause();return}
+  const id=say.id=(say.id||0)+1,v=voice(who),u=new SpeechSynthesisUtterance(t);let done=0,began=0;
+  u.lang=v?v.lang:'en-GB';if(v)u.voice=v;u.rate=rate;u.pitch=who%2&&S.voice?1.15:1;say.u=u;
+  const fail=()=>{if(done||id!==say.id)return;done=1;clearTimeout(w);speechSynthesis.cancel();
+    if(!localOnly&&v&&!v.localService&&voices.some(x=>x.localService)){localOnly=true;toast('Giọng online không trả lời, web chuyển sang giọng có sẵn trong máy.');say(t,{rate,who,end})}
+    else{toast(NOSOUND);P&&P.kind==='tts'&&P.pause()}};
+  const w=setTimeout(()=>{if(!began)fail()},4000);
+  u.onstart=()=>{began=1;clearTimeout(w)};
+  u.onend=()=>{if(done||id!==say.id)return;if(!began)return fail();done=1;end&&end()};
+  u.onerror=e=>{if(/interrupted|canceled/.test(e.error||'')){clearTimeout(w);done=1;return}began?u.onend():fail()};
+  speechSynthesis.cancel();speechSynthesis.resume();speechSynthesis.speak(u);
 }
+function hush(){say.id=(say.id||0)+1;window.speechSynthesis&&speechSynthesis.cancel()}
+function fillVoices(e){const n=v=>v.name.replace(/^Microsoft |^Google /,'').replace(/ Online \(Natural\)/,'').replace(/ - .*/,'');
+  e.innerHTML=`<option value="">Tự chọn</option><option value="local">Giọng có sẵn trong máy</option>`+voices.map(v=>`<option value="${esc(v.name)}">${esc(n(v))} (${esc(v.lang)}${v.localService?'':', online'})</option>`).join('');e.value=S.voice||'';if(e.selectedIndex<0)e.value=''}
+const voiceBox=()=>`<div class="btns" style="margin-top:10px"><label>Giọng máy: <select class="vsel"></select></label><button type="button" class="vtest">Thử tiếng</button></div>`;
+function wireVoice(){$$('.vsel').forEach(e=>{fillVoices(e);e.onchange=()=>{S.voice=e.value;localOnly=false;save();$('.vtest').click()}});
+  $$('.vtest').forEach(b=>b.onclick=()=>{P&&P.pause();toast('Đang đọc thử. Nếu không nghe thấy gì, hãy xem thẻ web có bị tắt tiếng không.');say('Hello! Can you hear me clearly?')})}
 function ttsPlayer(l){
   const L=[],names=[];
   l.p.forEach((p,pi)=>{const q=split(p);let w=names.indexOf(q.who);if(w<0)w=names.push(q.who)-1;q.s.forEach((s,si)=>L.push({t:fill(l,s),who:w,id:pi+'-'+si}))});
   let i=0,on=false,tok=0;
   const mark=()=>{$$('.s.now').forEach(e=>e.classList.remove('now'));if(on)$(`.s[data-s="${L[i].id}"]`)?.classList.add('now')};
   const go=()=>{const k=++tok;on=true;mark();say(L[i].t,{who:L[i].who,end:()=>{if(k!==tok||!on)return;if(i<L.length-1){i++;setTimeout(()=>k===tok&&on&&go(),350)}else{on=false;i=0;mark()}}})};
-  const stop=()=>{tok++;on=false;window.speechSynthesis&&speechSynthesis.cancel();mark()};
+  const stop=()=>{tok++;on=false;hush();mark()};
   return{kind:'tts',play:go,pause:stop,stop,get playing(){return on},seek(d){i=Math.max(0,Math.min(L.length-1,i+(d<0?(d<-5?-1:0):1)));go()},to(t){i=Math.max(0,Math.min(L.length-1,Math.round(t)));if(on)go();else mark()},jump(id){i=Math.max(0,L.findIndex(x=>x.id===id));go()},
     get time(){return i},get dur(){return L.length-1},rate(){if(on)go()}};
 }
@@ -147,12 +165,12 @@ function wirePlayer(l){
   $('#mp3').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await dbSet('mp3_'+l.id,f);delete S.start[l.id];save();setSource(l)}catch(x){toast('Không lưu được file âm thanh (có thể hết chỗ).')}};
   $('#delsrc').onclick=async()=>{await dbDel('mp3_'+l.id).catch(()=>{});delete S.yt[tkey(l)];delete S.start[l.id];save();setSource(l)};
   $('#mark').onclick=()=>{if(!P)return;S.start[l.id]=Math.max(0,Math.floor(P.time));save();toast(`Lần sau bài này mở từ ${mmss(S.start[l.id])}.`)};
-  setSource(l);
+  wireVoice();setSource(l);
 }
 const sourceBox=()=>`<details class="src"><summary>Nguồn nghe: <span id="srcname">…</span>. Bấm để đổi</summary>
   <form class="btns" id="ytset"><input type="url" id="yturl" placeholder="Dán link YouTube của cả test" aria-label="Link YouTube"><button>Dùng link này</button><a id="find" target="_blank" rel="noopener">Tìm trên YouTube</a></form>
   <div class="btns"><label class="b">Chọn file mp3<input type="file" id="mp3" accept="audio/*" hidden></label><button id="mark" hidden>Section này bắt đầu từ đây</button><button id="delsrc" hidden>Quay về giọng máy</button></div>
-  <p class="mut" style="margin-top:8px">Link YouTube dùng chung cho cả test. File mp3 chỉ lưu trên trình duyệt này.</p></details>`;
+  ${voiceBox()}<p class="mut" style="margin-top:8px">Link YouTube dùng chung cho cả test. File mp3 chỉ lưu trên trình duyệt này.</p></details>`;
 
 function gaps(l){
   const r=S.les[l.id]||(S.les[l.id]={v:{},h:{},c:{}}),N=l.a.length;let foc=1;
@@ -202,9 +220,9 @@ function sentences(l){
     <div class="btns" style="margin-top:12px"><button class="main big" id="sp">▶ Nghe câu này</button><button class="big" id="sl">Nghe chậm</button></div>
     <textarea id="ta" lang="en" spellcheck="false" autocapitalize="off" placeholder="Nghe rồi gõ lại cả câu" aria-label="Câu bạn chép"></textarea>
     <div class="btns"><button class="main" id="ck">Kiểm tra</button><button id="sh">Xem đáp án</button><span style="flex:1"></span><button id="pv" ${i?'':'disabled'}>← Câu trước</button><button id="nx" ${i<L.length-1?'':'disabled'}>Câu sau →</button></div>
-    <div class="res" id="res" lang="en" aria-live="polite"></div><p class="mut keys"><kbd>Enter</kbd> kiểm tra, đúng rồi thì sang câu sau · <kbd>Ctrl</kbd> nghe lại</p></div>`;
+    <div class="res" id="res" lang="en" aria-live="polite"></div><p class="mut keys"><kbd>Enter</kbd> kiểm tra, đúng rồi thì sang câu sau · <kbd>Ctrl</kbd> nghe lại</p>${voiceBox()}</div>`;wireVoice();
     const ta=$('#ta');let ok=false;const sp=r=>say(x.t,{rate:r||S.rate,who:x.who});
-    P={kind:'one',play:()=>sp(),pause(){speechSynthesis.cancel()},stop(){window.speechSynthesis&&speechSynthesis.cancel()},get playing(){return!!window.speechSynthesis&&speechSynthesis.speaking},seek:()=>sp()};
+    P={kind:'one',play:()=>sp(),pause:hush,stop:hush,get playing(){return!!window.speechSynthesis&&speechSynthesis.speaking},seek:()=>sp()};
     $('#sp').onclick=()=>{sp();ta.focus()};$('#sl').onclick=()=>{sp(.65);ta.focus()};
     const ck=()=>{if(!ta.value.trim())return;const d=diff(ta.value,x.t);ok=d.ok;if(ok)st.r[i]=1;else if(!st.r[i])st.r[i]=d.right/d.total*.99;save();$('#res').innerHTML=showDiff(d,false)+`<br><small>${ok?'Đúng hết. Enter để sang câu sau.':`Đúng ${d.right}/${d.total} từ. Gạch ngang là từ thừa hoặc sai, gạch dưới là từ còn thiếu.`}</small>`};
     const mv=d=>{if(i+d<0||i+d>=L.length)return;P.stop();i+=d;draw();$('#sp').click()};
@@ -223,7 +241,7 @@ function wrong(){
     $('.play',e).onclick=()=>{play();i.focus()};$('.see',e).onclick=()=>$('.out',e).innerHTML=`<span class="w g" lang="en">${esc(l.a[n-1])}</span>`;
     i.onkeydown=k=>{if(k.key==='Control')return;if(k.key!=='Enter'||k.isComposing||!i.value.trim())return;const d=diff(i.value,l.a[n-1]);$('.out',e).innerHTML=showDiff(d,false);
       if(d.ok){S.wrong=S.wrong.filter(w=>!(w.id===l.id&&w.n===n));save();badge();const nx=e.nextElementSibling;setTimeout(()=>{e.remove();if(nx)$('input',nx).focus();if(!$('.wr'))wrong()},700)}};
-    i.onfocus=()=>P={kind:'one',play,seek:play,pause(){speechSynthesis.cancel()},stop(){window.speechSynthesis&&speechSynthesis.cancel()},get playing(){return!!window.speechSynthesis&&speechSynthesis.speaking}}});
+    i.onfocus=()=>P={kind:'one',play,seek:play,pause:hush,stop:hush,get playing(){return!!window.speechSynthesis&&speechSynthesis.speaking}}});
 }
 
 /* ---------- dữ liệu ---------- */
